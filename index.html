@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Naughty &amp; Nice Ledger</title>
+<style>
+:root{--bg:#120a1c;--panel:#1d1230;--line:#3a2656;--text:#f6eefe;--muted:#b9a7d6;--gold:#ffd166}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,-apple-system,sans-serif;background:radial-gradient(circle at top,#2b1450,var(--bg) 60%);color:var(--text);min-height:100vh}
+header{padding:24px 16px 8px;text-align:center}
+h1{margin:0;color:var(--gold);font-size:clamp(1.6rem,5vw,2.4rem)}
+main{max-width:980px;margin:0 auto;padding:0 16px 48px;display:grid;gap:16px;grid-template-columns:1fr}
+@media(min-width:820px){main{grid-template-columns:1fr 1fr}.wide{grid-column:1/-1}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:18px}
+.card h2{margin:0 0 12px;font-size:1.05rem;color:var(--gold)}
+input,select,textarea{width:100%;padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:#0f0a18;color:var(--text);font:inherit;margin-bottom:10px}
+button{background:linear-gradient(135deg,#ff5f7e,#c1123d);color:#fff;border:0;border-radius:999px;padding:10px 18px;font-weight:700;cursor:pointer;font:inherit}
+button.ghost{background:none;border:1px solid var(--line);color:var(--text)}
+button:disabled{opacity:.5;cursor:default}
+.msg{color:var(--muted);font-size:.9rem;min-height:1.2em;margin:6px 0}
+.stats{display:flex;gap:10px;margin:12px 0}
+.stat{flex:1;background:#150e22;border-radius:12px;padding:10px;text-align:center}
+.stat b{display:block;font-size:1.5rem;color:var(--gold)}
+.badge{font-size:.7rem;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)}
+.slots{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.slot{border:1px dashed var(--line);border-radius:12px;padding:10px 6px;text-align:center;min-height:64px;font-size:.78rem;color:var(--muted);display:flex;flex-direction:column;justify-content:center}
+.slot b{color:var(--text);font-size:.8rem}
+.item{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:12px;border:1px solid var(--line);margin-bottom:8px;background:#150e22}
+.item .grow{flex:1}
+.rarity-common{border-left:4px solid #9ca3af}
+.rarity-rare{border-left:4px solid #3b82f6}
+.rarity-epic{border-left:4px solid #a855f7;box-shadow:0 0 14px rgba(168,85,247,.35)}
+.rarity-junk{border-left:4px solid #555}
+.reveal{animation:pop .6s ease}
+@keyframes pop{0%{transform:scale(.6);opacity:0}70%{transform:scale(1.06)}100%{transform:scale(1);opacity:1}}
+.hidden{display:none !important}
+.moment{font-size:.9rem;padding:8px 0;border-bottom:1px solid var(--line)}
+.moment small{color:var(--muted)}
+.row{display:flex;gap:8px;align-items:center}
+.row>*{flex:1}
+</style>
+</head>
+<body>
+<header>
+  <h1>🎄 Naughty &amp; Nice Ledger</h1>
+  <p class="msg">Your year becomes your character. Equip what you earned. Gift the rest.</p>
+</header>
+
+<main>
+  <section class="card wide" id="create">
+    <h2>Create your character</h2>
+    <input id="cname" placeholder="Character name" maxlength="24">
+    <select id="cls"></select>
+    <button id="createBtn">Create character</button>
+    <p class="msg" id="createMsg"></p>
+  </section>
+
+  <div id="game" class="wide hidden" style="display:contents"></div>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+
+let gear = {}, code = localStorage.getItem("nnl_code"), lastData = null;
+
+async function api(path, body) {
+  const res = await fetch("/api" + path, {
+    method: body ? "POST" : "GET",
+    headers: { "content-type": "application/json" },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || "Something went wrong.");
+  return data;
+}
+
+async function init() {
+  const meta = await api("/gear");
+  gear = meta.gear;
+  $("cls").innerHTML = meta.classes.map(c => `<option>${esc(c)}</option>`).join("");
+  if (code) {
+    try { await load(); } catch { code = null; localStorage.removeItem("nnl_code"); }
+  }
+  showGame(!!code);
+}
+
+function showGame(on) {
+  $("create").classList.toggle("hidden", on);
+  $("game").classList.toggle("hidden", !on);
+}
+
+$("createBtn").onclick = async () => {
+  $("createMsg").textContent = "";
+  try {
+    const d = await api("/characters", { name: $("cname").value, cls: $("cls").value });
+    code = d.shareCode;
+    localStorage.setItem("nnl_code", code);
+    showGame(true);
+    await load();
+  } catch (e) { $("createMsg").textContent = e.message; }
+};
+
+async function load() {
+  lastData = await api(`/characters/${code}`);
+  render();
+}
+
+function render() {
+  const { character: c, stats, moments, items, gifts } = lastData;
+  const equipped = items.filter(i => i.equipped);
+  const slots = ["head", "wear", "hand", "trinket"];
+  const slotHtml = slots.map(s => {
+    const it = equipped.find(i => i.slot === s);
+    return `<div class="slot">${it ? `<b>${esc(it.name)}</b>` : `Empty ${s}`}</div>`;
+  }).join("");
+
+  const unequipped = items.filter(i => !i.equipped);
+  const invHtml = items.map(i => `
+    <div class="item rarity-${esc(i.rarity)}">
+      <div class="grow"><b>${esc(i.name)}</b><div class="badge">${esc(i.rarity)} · ${esc(i.slot)}</div></div>
+      <button class="ghost" data-equip="${i.id}">${i.equipped ? "Unequip" : "Equip"}</button>
+    </div>`).join("") || `<p class="msg">Nothing yet. Log a moment to earn gear.</p>`;
+
+  const giftOptions = unequipped.map(i => `<option value="${i.id}">${esc(i.name)}</option>`).join("");
+  const inboxHtml = gifts.map(g => `
+    <div class="item rarity-${esc(g.rarity)}">
+      <div class="grow"><b>${esc(g.name)}</b> from ${esc(g.from_name)}<div class="badge">${esc(g.note)}</div></div>
+    </div>`).join("") || `<p class="msg">No gifts yet. Share your code with friends.</p>`;
+
+  $("game").innerHTML = `
+    <section class="card">
+      <h2>${esc(c.name)} · ${esc(c.class)}</h2>
+      <div class="msg">Share code: <b>${esc(c.shareCode)}</b></div>
+      <div class="stats">
+        <div class="stat"><span class="badge">Power</span><b>${stats.power}</b></div>
+        <div class="stat"><span class="badge">Charm</span><b>${stats.charm}</b></div>
+        <div class="stat"><span class="badge">Cheer</span><b>${stats.cheer}</b></div>
+      </div>
+      <div class="slots">${slotHtml}</div>
+      <p class="msg"><button class="ghost" id="logout">Switch character</button></p>
+    </section>
+
+    <section class="card">
+      <h2>Log a moment from your year</h2>
+      <textarea id="momentText" rows="3" maxlength="280" placeholder="Shipped the project, ran my first 5K, finally fixed that bug..."></textarea>
+      <button id="logBtn">Log it &amp; roll for gear</button>
+      <div id="drop"></div>
+    </section>
+
+    <section class="card wide">
+      <h2>Inventory</h2>
+      ${invHtml}
+    </section>
+
+    <section class="card">
+      <h2>Send a gift</h2>
+      <select id="giftItem" ${unequipped.length ? "" : "disabled"}>${giftOptions || "<option>No unequipped items</option>"}</select>
+      <input id="giftTo" placeholder="Friend's share code" maxlength="6">
+      <input id="giftNote" placeholder="Note (optional)" maxlength="140">
+      <button id="giftBtn" ${unequipped.length ? "" : "disabled"}>Send gift</button>
+      <p class="msg" id="giftMsg"></p>
+    </section>
+
+    <section class="card">
+      <h2>Gift inbox</h2>
+      ${inboxHtml}
+      <h2 style="margin-top:18px">Recent moments</h2>
+      ${moments.map(m => `<div class="moment">${esc(m.text)}<br><small>${new Date(m.created_at).toLocaleDateString()}</small></div>`).join("") || `<p class="msg">No moments yet.</p>`}
+    </section>`;
+
+  $("logout").onclick = () => { localStorage.removeItem("nnl_code"); code = null; showGame(false); };
+  $("logBtn").onclick = logMoment;
+  $("giftBtn").onclick = sendGift;
+}
+
+async function logMoment() {
+  const text = $("momentText").value.trim();
+  const btn = $("logBtn");
+  btn.disabled = true;
+  try {
+    const d = await api(`/characters/${code}/moments`, { text });
+    $("drop").innerHTML = `<div class="item rarity-${esc(d.drop.rarity)} reveal" style="margin-top:12px">
+      <div class="grow">You found: <b>${esc(d.drop.name)}</b><div class="badge">${esc(d.drop.rarity)}</div></div></div>`;
+    $("momentText").value = "";
+    await load();
+  } catch (e) { $("drop").innerHTML = `<p class="msg">${esc(e.message)}</p>`; }
+  finally { btn.disabled = false; }
+}
+
+async function sendGift() {
+  $("giftMsg").textContent = "";
+  try {
+    await api(`/characters/${code}/gift`, {
+      itemId: $("giftItem").value,
+      toCode: $("giftTo").value,
+      note: $("giftNote").value,
+    });
+    $("giftMsg").textContent = "Gift sent! 🎁";
+    await load();
+  } catch (e) { $("giftMsg").textContent = e.message; }
+}
+
+document.addEventListener("click", async e => {
+  const btn = e.target.closest("[data-equip]");
+  if (!btn) return;
+  try {
+    await api(`/characters/${code}/equip`, { itemId: btn.dataset.equip });
+    await load();
+  } catch (err) { alert(err.message); }
+});
+
+init().catch(e => { $("createMsg").textContent = "Could not load: " + e.message; });
+</script>
+</body>
+</html>
